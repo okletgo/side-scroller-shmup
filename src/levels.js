@@ -1,4 +1,6 @@
-import { CANVAS, WAVES } from './config.js?v=6';
+import { CANVAS, WAVES } from './config.js?v=10';
+
+const WAVE_BOSS_ORDER = ['vanguard', 'prism', 'dreadnought'];
 
 // Pure wave timeline data (Waves 1-3). Wave 4+ loops Waves 1-3 with faster spawn cadence.
 const WAVE_TEMPLATES = [
@@ -56,6 +58,7 @@ export function createWaveScheduler() {
     spawnIndex: 0,
     betweenWaveTimer: 0,
     waitingForNextWave: false,
+    bossSpawned: false,
     completed: false,
     bannerTimer: WAVES.BANNER_DURATION,
   };
@@ -94,11 +97,12 @@ export function createWaveScheduler() {
       state.spawnIndex = 0;
       state.betweenWaveTimer = 0;
       state.waitingForNextWave = false;
+      state.bossSpawned = false;
       state.completed = false;
       state.bannerTimer = WAVES.BANNER_DURATION;
     },
 
-    update(dt, activeEnemyCount) {
+    update(dt, activeEnemyCount, hasActiveBoss = false) {
       if (state.completed) {
         return [];
       }
@@ -114,6 +118,7 @@ export function createWaveScheduler() {
           state.waveElapsed = 0;
           state.spawnIndex = 0;
           state.waitingForNextWave = false;
+          state.bossSpawned = false;
           state.bannerTimer = WAVES.BANNER_DURATION;
         }
         return [];
@@ -148,11 +153,23 @@ export function createWaveScheduler() {
         spawns.length === 0 &&
         activeEnemyCount === 0
       ) {
-        if (state.waveNumber >= (WAVES.MAX_WAVES || 10)) {
-          state.completed = true;
-        } else {
-          state.waitingForNextWave = true;
-          state.betweenWaveTimer = WAVES.BETWEEN_WAVE_DELAY;
+        if (!state.bossSpawned) {
+          state.bossSpawned = true;
+          const bossType =
+            WAVE_BOSS_ORDER[(state.waveNumber - 1) % WAVE_BOSS_ORDER.length];
+          spawns.push({
+            isBoss: true,
+            type: bossType,
+            waveNumber: state.waveNumber,
+            loopCount,
+          });
+        } else if (!hasActiveBoss) {
+          if (state.waveNumber >= (WAVES.MAX_WAVES || 10)) {
+            state.completed = true;
+          } else {
+            state.waitingForNextWave = true;
+            state.betweenWaveTimer = WAVES.BETWEEN_WAVE_DELAY;
+          }
         }
       }
 

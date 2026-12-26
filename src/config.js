@@ -11,8 +11,10 @@ export const LOOP = {
 
 export const STATES = {
   TITLE: 'TITLE',
+  INTRO: 'INTRO',
   PLAYING: 'PLAYING',
   PAUSED: 'PAUSED',
+  OUTRO: 'OUTRO',
   GAME_OVER: 'GAME_OVER',
   VICTORY: 'VICTORY',
 };
@@ -117,7 +119,21 @@ export const POWERUPS = {
     weaver: 0.4,
     shooter: 0.75,
   },
-  TYPES: ['spread', 'laser'],
+  TYPES: ['spread', 'laser', 'spread', 'laser', 'bomb'],
+};
+
+export const BOMB = {
+  START_COUNT: 2,
+  MAX_COUNT: 3,
+  DURATION: 0.75,
+  INVULN_DURATION: 1.4,
+  SHAKE_DURATION: 0.45,
+  SHAKE_INTENSITY: 11,
+  SHOCKWAVE_MAX_RADIUS: 1120,
+  COLOR: '#facc15',
+  ACCENT: '#fef08a',
+  MAX_BONUS_SCORE: 300,
+  BOSS_DAMAGE: 14,
 };
 
 export const ENEMY_BULLET = {
@@ -168,6 +184,72 @@ export const ENEMIES = {
   },
 };
 
+export const BOSSES = {
+  vanguard: {
+    type: 'vanguard',
+    name: 'CRIMSON VANGUARD',
+    nameZh: '赤蝕先鋒艦',
+    width: 92,
+    height: 68,
+    hp: 28,
+    score: 1500,
+    targetX: 748,
+    enterDuration: 1.7,
+    deathDuration: 1.4,
+    attackCooldown: 2.0,
+    chargeDuration: 0.65,
+    beamDuration: 0,
+    beamHeight: 0,
+    moveSpeed: 105,
+    bulletSpeed: 285,
+    color: '#fb7185',
+    secondary: '#be123c',
+    accent: '#ffe4e6',
+  },
+  prism: {
+    type: 'prism',
+    name: 'AMBER PRISM',
+    nameZh: '琥珀稜鏡核心',
+    width: 88,
+    height: 88,
+    hp: 36,
+    score: 2200,
+    targetX: 752,
+    enterDuration: 1.7,
+    deathDuration: 1.4,
+    attackCooldown: 2.2,
+    chargeDuration: 0.72,
+    beamDuration: 0.68,
+    beamHeight: 34,
+    moveSpeed: 92,
+    bulletSpeed: 265,
+    color: '#fbbf24',
+    secondary: '#b45309',
+    accent: '#fef3c7',
+  },
+  dreadnought: {
+    type: 'dreadnought',
+    name: 'ECLIPSE OVERLORD',
+    nameZh: '赤蝕星門母艦',
+    width: 112,
+    height: 92,
+    hp: 46,
+    score: 3000,
+    targetX: 734,
+    enterDuration: 1.85,
+    deathDuration: 1.6,
+    attackCooldown: 2.1,
+    chargeDuration: 0.75,
+    beamDuration: 0.72,
+    beamHeight: 42,
+    moveSpeed: 78,
+    bulletSpeed: 285,
+    color: '#c084fc',
+    secondary: '#6b21a8',
+    accent: '#f3e8ff',
+  },
+};
+
 export const JUICE = {
   PLAYER_HIT_SHAKE_DURATION: 0.25,
   PLAYER_HIT_SHAKE_INTENSITY: 7,
@@ -186,6 +268,15 @@ export const WAVES = {
   BANNER_DURATION: 1.4,
   LOOP_CADENCE_FACTOR: 0.86,
   MIN_CADENCE_FACTOR: 0.45,
+};
+
+export const CUTSCENE = {
+  INTRO_DURATION: 8.2,
+  OUTRO_DURATION: 8.4,
+  SKIP_LOCK: 0.45,
+  GATE_X: 760,
+  GATE_Y: 266,
+  GATE_RADIUS: 84,
 };
 
 export const STORAGE_KEYS = {

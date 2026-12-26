@@ -1,4 +1,6 @@
 import {
+  BOMB,
+  BOSSES,
   CANVAS,
   COLORS,
   ENEMIES,
@@ -9,7 +11,7 @@ import {
   POWERUPS,
   STARFIELD,
   WEAPONS,
-} from './config.js?v=6';
+} from './config.js?v=10';
 
 // --- Starfield (3-layer parallax) ---
 
@@ -63,6 +65,9 @@ export function createPlayer() {
     maxHp: PLAYER.MAX_HP,
     fireTimer: 0,
     invulnTimer: 0,
+    bombAnimTimer: 0,
+    bombs: BOMB.START_COUNT,
+    maxBombs: BOMB.MAX_COUNT,
     thrusterPhase: 0,
     weaponType: 'pulse',
     weaponLevel: 0,
@@ -106,33 +111,90 @@ export function updatePlayer(player, input, dt) {
   if (player.invulnTimer > 0) {
     player.invulnTimer = Math.max(0, player.invulnTimer - dt);
   }
+  if (player.bombAnimTimer > 0) {
+    player.bombAnimTimer = Math.max(0, player.bombAnimTimer - dt);
+  }
   player.thrusterPhase += dt * 24;
 }
 
 export function drawPlayer(ctx, player) {
-  if (player.invulnTimer > 0) {
+  const isBombing = player.bombAnimTimer > 0;
+  if (!isBombing && player.invulnTimer > 0) {
     const blinkOn =
       Math.floor(player.invulnTimer / PLAYER.BLINK_INTERVAL) % 2 === 0;
     if (!blinkOn) return;
   }
 
   const { x, y, width, height } = player;
+  const cx = x + width / 2;
   const cy = y + height / 2;
 
   ctx.save();
 
-  // Thruster flame
-  const flameLen = 10 + Math.sin(player.thrusterPhase) * 4;
-  ctx.fillStyle = COLORS.PLAYER_THRUSTER;
-  ctx.beginPath();
-  ctx.moveTo(x + 2, cy - 5);
-  ctx.lineTo(x - flameLen, cy);
-  ctx.lineTo(x + 2, cy + 5);
-  ctx.closePath();
-  ctx.fill();
+  if (isBombing) {
+    // Special Nova Barrel-Roll + Forward Afterburner Surge + Energy Aura
+    const progress = 1 - player.bombAnimTimer / BOMB.DURATION;
+    const surgeX = Math.sin(progress * Math.PI) * 22;
+    const rollCos = Math.cos(progress * Math.PI * 4);
+    const scaleY = (rollCos >= 0 ? 1 : -1) * Math.max(0.24, Math.abs(rollCos));
+    const drawCx = cx + surgeX;
+
+    // Rotating golden-cyan nova energy aura around ship
+    const auraR = 26 + Math.sin(progress * Math.PI) * 14;
+    ctx.save();
+    ctx.translate(drawCx, cy);
+    ctx.rotate(progress * Math.PI * 5);
+
+    ctx.strokeStyle = BOMB.COLOR;
+    ctx.lineWidth = 2.5;
+    ctx.globalAlpha = 0.85 * (1 - progress * 0.5);
+    ctx.beginPath();
+    ctx.arc(0, 0, auraR, 0, Math.PI * 1.45);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, auraR * 0.72, Math.PI * 0.4, Math.PI * 1.85);
+    ctx.stroke();
+    ctx.restore();
+
+    // Super afterburner plasma plume
+    const superFlame = 28 + Math.sin(player.thrusterPhase * 2) * 10;
+    ctx.fillStyle = BOMB.COLOR;
+    ctx.beginPath();
+    ctx.moveTo(x + surgeX + 4, cy - 8);
+    ctx.lineTo(x + surgeX - superFlame, cy);
+    ctx.lineTo(x + surgeX + 4, cy + 8);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(x + surgeX + 4, cy - 4);
+    ctx.lineTo(x + surgeX - superFlame * 0.65, cy);
+    ctx.lineTo(x + surgeX + 4, cy + 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Transform for 3D barrel-roll spin
+    ctx.translate(drawCx, cy);
+    ctx.scale(1.12, scaleY);
+    ctx.translate(-cx, -cy);
+  } else {
+    // Normal thruster flame
+    const flameLen = 10 + Math.sin(player.thrusterPhase) * 4;
+    ctx.fillStyle = COLORS.PLAYER_THRUSTER;
+    ctx.beginPath();
+    ctx.moveTo(x + 2, cy - 5);
+    ctx.lineTo(x - flameLen, cy);
+    ctx.lineTo(x + 2, cy + 5);
+    ctx.closePath();
+    ctx.fill();
+  }
 
   // Main hull (sleek delta starfighter)
-  ctx.fillStyle = COLORS.PLAYER_PRIMARY;
+  ctx.fillStyle = isBombing ? BOMB.ACCENT : COLORS.PLAYER_PRIMARY;
   ctx.beginPath();
   ctx.moveTo(x + width, cy);
   ctx.lineTo(x + 8, y);
@@ -143,8 +205,14 @@ export function drawPlayer(ctx, player) {
   ctx.closePath();
   ctx.fill();
 
+  if (isBombing) {
+    ctx.strokeStyle = BOMB.COLOR;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
   // Cockpit canopy
-  ctx.fillStyle = COLORS.PLAYER_SECONDARY;
+  ctx.fillStyle = isBombing ? '#ffffff' : COLORS.PLAYER_SECONDARY;
   ctx.beginPath();
   ctx.moveTo(x + width - 8, cy);
   ctx.lineTo(x + 15, cy - 4);
@@ -615,6 +683,43 @@ export function drawPowerUpIcon(ctx, type, cx, cy, radius) {
     ctx.fillRect(cx - radius * 0.62, cy - 3.5, radius * 1.24, 7);
     ctx.fillStyle = accent;
     ctx.fillRect(cx - radius * 0.55, cy - 1.5, radius * 1.1, 3);
+  } else if (type === 'bomb') {
+    const color = BOMB.COLOR;
+    const accent = BOMB.ACCENT;
+    // Outer hexagon badge
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i += 1) {
+      const a = (Math.PI / 3) * i - Math.PI / 6;
+      const px = cx + Math.cos(a) * radius;
+      const py = cy + Math.sin(a) * radius;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Nova starburst icon
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i += 1) {
+      const a = (Math.PI / 4) * i;
+      const r = i % 2 === 0 ? radius * 0.66 : radius * 0.28;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius * 0.22, 0, Math.PI * 2);
+    ctx.fill();
   }
   ctx.restore();
 }
@@ -625,7 +730,10 @@ export function drawPowerUps(ctx, powerUps) {
     const cx = p.x + p.width / 2;
     const cy = p.y + p.height / 2;
     const pulse = 1 + Math.sin(p.age * 7) * 0.08;
-    const color = WEAPONS[p.type]?.color || COLORS.HUD_ACCENT;
+    const color =
+      p.type === 'bomb'
+        ? BOMB.COLOR
+        : WEAPONS[p.type]?.color || COLORS.HUD_ACCENT;
 
     ctx.save();
     // Subtle pulsing halo
@@ -677,5 +785,615 @@ export function drawFloatingTexts(ctx, texts) {
     ctx.fillStyle = t.color;
     ctx.fillText(t.text, t.x, t.y);
   }
+  ctx.restore();
+}
+
+// --- Bomb Shockwaves ---
+
+export function createBombWave(x, y) {
+  return {
+    x,
+    y,
+    age: 0,
+    duration: BOMB.DURATION,
+  };
+}
+
+export function updateBombWaves(waves, dt) {
+  for (let i = waves.length - 1; i >= 0; i -= 1) {
+    waves[i].age += dt;
+    if (waves[i].age >= waves[i].duration) {
+      waves.splice(i, 1);
+    }
+  }
+}
+
+export function drawBombWaves(ctx, waves) {
+  for (let i = 0; i < waves.length; i += 1) {
+    const w = waves[i];
+    const progress = Math.min(1, w.age / w.duration);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    const radius = 24 + eased * BOMB.SHOCKWAVE_MAX_RADIUS;
+
+    ctx.save();
+
+    // Brief golden-white screen flash at detonation
+    if (progress < 0.35) {
+      const flashAlpha = (1 - progress / 0.35) * 0.36;
+      ctx.fillStyle = BOMB.ACCENT;
+      ctx.globalAlpha = flashAlpha;
+      ctx.fillRect(0, 0, CANVAS.WIDTH, CANVAS.HEIGHT);
+    }
+
+    // Radial energy rays near ship origin
+    if (progress < 0.55) {
+      const rayAlpha = (1 - progress / 0.55) * 0.7;
+      ctx.strokeStyle = BOMB.COLOR;
+      ctx.lineWidth = 3 * (1 - progress);
+      ctx.globalAlpha = rayAlpha;
+      const rayCount = 12;
+      for (let r = 0; r < rayCount; r += 1) {
+        const angle = (Math.PI * 2 * r) / rayCount + progress * 1.4;
+        const innerR = 18 + eased * 120;
+        const outerR = innerR + 90 + eased * 240;
+        ctx.beginPath();
+        ctx.moveTo(w.x + Math.cos(angle) * innerR, w.y + Math.sin(angle) * innerR);
+        ctx.lineTo(w.x + Math.cos(angle) * outerR, w.y + Math.sin(angle) * outerR);
+        ctx.stroke();
+      }
+    }
+
+    // Outer solar shockwave ring
+    ctx.globalAlpha = (1 - progress) * 0.9;
+    ctx.strokeStyle = BOMB.COLOR;
+    ctx.lineWidth = 10 * (1 - progress * 0.7);
+    ctx.beginPath();
+    ctx.arc(w.x, w.y, radius, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner cyan-white plasma ring
+    ctx.globalAlpha = (1 - progress) * 0.75;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 4 * (1 - progress * 0.6);
+    ctx.beginPath();
+    ctx.arc(w.x, w.y, radius * 0.84, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+}
+
+// --- Bosses ---
+
+const BOSS_ATTACK_CYCLES = {
+  vanguard: ['fan', 'twinBurst'],
+  prism: ['ring', 'beam'],
+  dreadnought: ['heavyFan', 'overloadBeam', 'escortAndVolley'],
+};
+
+export function createBoss(type, waveNumber, loopCount = 0) {
+  const def = BOSSES[type] || BOSSES.vanguard;
+  const maxHp = Math.round(def.hp * (1 + loopCount * 0.25));
+  const cadenceMult = Math.max(0.7, 1 - loopCount * 0.08);
+  const startY = CANVAS.HEIGHT / 2 - def.height / 2;
+
+  return {
+    type: def.type,
+    waveNumber,
+    name: def.name,
+    nameZh: def.nameZh,
+    x: CANVAS.WIDTH + 90,
+    y: startY,
+    baseY: startY,
+    targetX: def.targetX,
+    width: def.width,
+    height: def.height,
+    hp: maxHp,
+    maxHp,
+    displayHp: maxHp,
+    score: def.score,
+    color: def.color,
+    secondary: def.secondary,
+    accent: def.accent,
+    moveSpeed: def.moveSpeed,
+    bulletSpeed: def.bulletSpeed,
+    state: 'entering',
+    enterTimer: def.enterDuration,
+    enterDuration: def.enterDuration,
+    deathTimer: 0,
+    deathDuration: def.deathDuration,
+    deathBurstTimer: 0,
+    age: 0,
+    phase: 1,
+    hitFlashTimer: 0,
+    attackTimer: 1.0,
+    attackCooldown: def.attackCooldown * cadenceMult,
+    attackIndex: 0,
+    chargeTimer: 0,
+    chargeDuration: def.chargeDuration,
+    pendingAttack: null,
+    beamTimer: 0,
+    beamDuration: def.beamDuration,
+    beamHeight: def.beamHeight,
+    beamActive: false,
+    beamY: CANVAS.HEIGHT / 2,
+    recoilOffset: 0,
+    wingSpread: 0,
+    orbitAngle: 0,
+    enrageFlash: 0,
+    finished: false,
+  };
+}
+
+export function updateBoss(boss, player, dt, callbacks) {
+  if (!boss) return;
+
+  boss.age += dt;
+  boss.orbitAngle += dt * (boss.phase === 2 ? 3.4 : 1.8);
+  boss.displayHp += (boss.hp - boss.displayHp) * Math.min(1, dt * 6);
+
+  if (boss.hitFlashTimer > 0) {
+    boss.hitFlashTimer = Math.max(0, boss.hitFlashTimer - dt);
+  }
+  if (boss.recoilOffset > 0) {
+    boss.recoilOffset = Math.max(0, boss.recoilOffset - dt * 42);
+  }
+  if (boss.enrageFlash > 0) {
+    boss.enrageFlash = Math.max(0, boss.enrageFlash - dt * 1.4);
+  }
+
+  if (boss.state === 'entering') {
+    boss.enterTimer = Math.max(0, boss.enterTimer - dt);
+    const progress = 1 - boss.enterTimer / boss.enterDuration;
+    const eased = 1 - Math.pow(1 - progress, 3);
+    const startX = CANVAS.WIDTH + 90;
+    boss.x = startX + (boss.targetX - startX) * eased;
+    boss.wingSpread = Math.min(1, Math.max(0, (progress - 0.35) / 0.65));
+    if (boss.enterTimer <= 0) {
+      boss.state = 'active';
+      boss.wingSpread = 1;
+    }
+    return;
+  }
+
+  if (boss.state === 'dying') {
+    boss.beamActive = false;
+    boss.beamTimer = 0;
+    boss.chargeTimer = 0;
+    boss.deathTimer -= dt;
+    boss.deathBurstTimer -= dt;
+    if (boss.deathBurstTimer <= 0 && boss.deathTimer > 0) {
+      boss.deathBurstTimer = 0.14;
+      callbacks.onDeathExplosion(
+        boss.x + Math.random() * boss.width,
+        boss.y + Math.random() * boss.height,
+        boss.color,
+        false
+      );
+    }
+    if (boss.deathTimer <= 0 && !boss.finished) {
+      boss.finished = true;
+      callbacks.onDeathExplosion(
+        boss.x + boss.width / 2,
+        boss.y + boss.height / 2,
+        boss.color,
+        true
+      );
+    }
+    return;
+  }
+
+  // state === 'active'
+  if (boss.phase === 1 && boss.hp <= boss.maxHp * 0.5) {
+    boss.phase = 2;
+    boss.enrageFlash = 1.0;
+    if (callbacks.onPhaseTwo) callbacks.onPhaseTwo();
+  }
+
+  const minY = PLAYER.TOP_MARGIN + 44;
+  const maxY = CANVAS.HEIGHT - PLAYER.PADDING - boss.height - 18;
+  const centerY = (minY + maxY) / 2;
+  const ampY = Math.max(20, (maxY - minY) / 2);
+
+  if (!boss.beamActive) {
+    const freq = boss.phase === 2 ? 1.85 : 1.25;
+    boss.y = Math.max(
+      minY,
+      Math.min(maxY, centerY + Math.sin(boss.age * freq) * ampY * 0.85)
+    );
+    boss.x = boss.targetX + Math.sin(boss.age * 1.1) * 14;
+  }
+
+  const aimAngle = (ox, oy) =>
+    Math.atan2(
+      player.y + player.height / 2 - oy,
+      player.x + player.width / 2 - ox
+    );
+
+  const fireShot = (ox, oy, angle, speed = boss.bulletSpeed) => {
+    callbacks.onShoot(ox, oy, Math.cos(angle) * speed, Math.sin(angle) * speed);
+  };
+
+  if (boss.beamTimer > 0) {
+    boss.beamTimer = Math.max(0, boss.beamTimer - dt);
+    boss.beamY = boss.y + boss.height / 2;
+    boss.beamActive = boss.beamTimer > 0;
+    return;
+  }
+
+  if (boss.chargeTimer > 0) {
+    boss.beamY = boss.y + boss.height / 2;
+    boss.chargeTimer = Math.max(0, boss.chargeTimer - dt);
+    if (boss.chargeTimer <= 0 && boss.pendingAttack) {
+      const atk = boss.pendingAttack;
+      boss.pendingAttack = null;
+      const cx = boss.x + 10;
+      const cy = boss.y + boss.height / 2;
+      const isP2 = boss.phase === 2;
+
+      if (atk === 'fan') {
+        const count = isP2 ? 7 : 5;
+        const base = aimAngle(cx, cy);
+        const step = (12 * Math.PI) / 180;
+        const half = (count - 1) / 2;
+        for (let i = 0; i < count; i += 1) {
+          fireShot(cx, cy, base + (i - half) * step);
+        }
+        boss.recoilOffset = 10;
+      } else if (atk === 'twinBurst') {
+        const topY = boss.y + 10;
+        const botY = boss.y + boss.height - 10;
+        const topA = aimAngle(cx, topY);
+        const botA = aimAngle(cx, botY);
+        const offsets = [-0.16, 0, 0.16];
+        for (const off of offsets) {
+          fireShot(cx, topY, topA + off);
+          fireShot(cx, botY, botA + off);
+        }
+        boss.recoilOffset = 12;
+      } else if (atk === 'ring') {
+        const count = isP2 ? 12 : 8;
+        const centerX = boss.x + boss.width / 2;
+        for (let i = 0; i < count; i += 1) {
+          const a = boss.orbitAngle + (Math.PI * 2 * i) / count;
+          fireShot(centerX, cy, a);
+        }
+        boss.recoilOffset = 8;
+      } else if (atk === 'beam') {
+        boss.beamTimer = boss.beamDuration;
+        boss.beamActive = true;
+        boss.beamY = cy;
+        boss.recoilOffset = 10;
+        callbacks.onBeamFire();
+        if (isP2) {
+          const boltDeg = (24 * Math.PI) / 180;
+          fireShot(cx, cy, Math.PI - boltDeg, boss.bulletSpeed * 1.05);
+          fireShot(cx, cy, Math.PI + boltDeg, boss.bulletSpeed * 1.05);
+        }
+      } else if (atk === 'heavyFan') {
+        const count = isP2 ? 7 : 5;
+        const base = aimAngle(cx, cy);
+        const step = (13 * Math.PI) / 180;
+        const half = (count - 1) / 2;
+        for (let i = 0; i < count; i += 1) {
+          fireShot(cx, cy, base + (i - half) * step, boss.bulletSpeed * 1.05);
+        }
+        boss.recoilOffset = 14;
+      } else if (atk === 'overloadBeam') {
+        boss.beamTimer = boss.beamDuration;
+        boss.beamActive = true;
+        boss.beamY = cy;
+        boss.recoilOffset = 14;
+        callbacks.onBeamFire();
+      } else if (atk === 'escortAndVolley') {
+        if (callbacks.getEscortCount() < 2) {
+          callbacks.onSpawnEscort(boss.x + 20, boss.y + 12);
+          callbacks.onSpawnEscort(boss.x + 20, boss.y + boss.height - 12);
+        }
+        const base = aimAngle(cx, cy);
+        [-18, -6, 6, 18].forEach((deg) => {
+          fireShot(cx, cy, base + (deg * Math.PI) / 180);
+        });
+        boss.recoilOffset = 10;
+      }
+    }
+    return;
+  }
+
+  boss.attackTimer -= dt;
+  if (boss.attackTimer <= 0) {
+    const cycle = BOSS_ATTACK_CYCLES[boss.type] || BOSS_ATTACK_CYCLES.vanguard;
+    boss.pendingAttack = cycle[boss.attackIndex % cycle.length];
+    boss.attackIndex += 1;
+    boss.chargeTimer = boss.chargeDuration * (boss.phase === 2 ? 0.85 : 1.0);
+    boss.attackTimer = boss.attackCooldown * (boss.phase === 2 ? 0.78 : 1.0);
+    boss.beamY = boss.y + boss.height / 2;
+  }
+}
+
+export function drawBoss(ctx, boss) {
+  if (!boss) return;
+
+  const isBeamTelegraph =
+    boss.state === 'active' &&
+    boss.chargeTimer > 0 &&
+    (boss.pendingAttack === 'beam' || boss.pendingAttack === 'overloadBeam');
+
+  // Telegraph laser sightline before beam fires
+  if (isBeamTelegraph) {
+    const pulse = 0.5 + 0.5 * Math.sin(boss.age * 36);
+    const muzzleX = boss.x + 8;
+    const by = boss.beamY;
+    ctx.save();
+    ctx.fillStyle = '#f43f5e';
+    ctx.globalAlpha = 0.14 + pulse * 0.14;
+    ctx.fillRect(0, by - boss.beamHeight / 2, muzzleX, boss.beamHeight);
+
+    ctx.strokeStyle = pulse > 0.5 ? '#fef08a' : '#f43f5e';
+    ctx.lineWidth = 2;
+    ctx.globalAlpha = 0.75 + pulse * 0.25;
+    ctx.setLineDash([16, 10]);
+    ctx.beginPath();
+    ctx.moveTo(0, by);
+    ctx.lineTo(muzzleX, by);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const chargeR = 14 + (1 - boss.chargeTimer / boss.chargeDuration) * 18;
+    ctx.strokeStyle = boss.accent;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(muzzleX, by, chargeR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Active mega-laser beam
+  if (boss.beamActive && boss.beamTimer > 0) {
+    const muzzleX = boss.x + 8;
+    const by = boss.beamY;
+    const bh = boss.beamHeight;
+    const wobble = Math.sin(boss.age * 60) * 3;
+    ctx.save();
+    ctx.fillStyle = boss.color;
+    ctx.globalAlpha = 0.36;
+    ctx.fillRect(0, by - (bh + 14 + wobble) / 2, muzzleX, bh + 14 + wobble);
+
+    ctx.globalAlpha = 0.92;
+    ctx.fillRect(0, by - bh / 2, muzzleX, bh);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.95;
+    ctx.fillRect(0, by - bh * 0.21, muzzleX, bh * 0.42);
+
+    ctx.fillStyle = boss.accent;
+    ctx.beginPath();
+    ctx.arc(muzzleX, by, bh * 0.72 + wobble * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Boss body transform with recoil & dying jitter
+  let dx = boss.x + boss.recoilOffset;
+  let dy = boss.y;
+  if (boss.state === 'dying') {
+    dx += (Math.random() * 2 - 1) * 6;
+    dy += (Math.random() * 2 - 1) * 6;
+  }
+
+  const w = boss.width;
+  const h = boss.height;
+  const cx = dx + w / 2;
+  const cy = dy + h / 2;
+
+  const isDyingFlicker =
+    boss.state === 'dying' && Math.floor(boss.age * 24) % 2 === 0;
+  const isFlashing = boss.hitFlashTimer > 0 || isDyingFlicker;
+  const primary = isFlashing ? COLORS.HIT_FLASH : boss.color;
+  const secondary = isFlashing ? COLORS.HIT_FLASH : boss.secondary;
+  const accent = isFlashing ? COLORS.HIT_FLASH : boss.accent;
+  const spread = boss.wingSpread;
+  const chargeGlow = boss.chargeTimer > 0 && boss.state === 'active';
+
+  ctx.save();
+
+  // Phase 2 enrage shockwave ring
+  if (boss.enrageFlash > 0) {
+    const p = 1 - boss.enrageFlash;
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 6 * (1 - p);
+    ctx.globalAlpha = boss.enrageFlash * 0.9;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 40 + p * 160, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  if (boss.type === 'vanguard') {
+    const wingOut = spread * 18;
+    // Engine plumes
+    const flame = 16 + Math.sin(boss.age * 28) * 6;
+    ctx.fillStyle = '#fb923c';
+    ctx.fillRect(dx + w - 4, cy - 16, flame, 8);
+    ctx.fillRect(dx + w - 4, cy + 8, flame, 8);
+
+    // Unfolding upper & lower wing blades
+    ctx.fillStyle = secondary;
+    ctx.beginPath();
+    ctx.moveTo(dx + 14, dy + 16);
+    ctx.lineTo(dx + w - 12, dy - wingOut);
+    ctx.lineTo(dx + w - 2, dy + 14);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(dx + 14, dy + h - 16);
+    ctx.lineTo(dx + w - 12, dy + h + wingOut);
+    ctx.lineTo(dx + w - 2, dy + h - 14);
+    ctx.closePath();
+    ctx.fill();
+
+    // Main destroyer hull
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.moveTo(dx, cy);
+    ctx.lineTo(dx + 22, dy + 6);
+    ctx.lineTo(dx + w, dy + 14);
+    ctx.lineTo(dx + w - 10, cy);
+    ctx.lineTo(dx + w, dy + h - 14);
+    ctx.lineTo(dx + 22, dy + h - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Twin wing cannons
+    ctx.fillStyle = chargeGlow ? '#fef08a' : accent;
+    ctx.fillRect(dx + 2, dy + 6, 18, 8);
+    ctx.fillRect(dx + 2, dy + h - 14, 18, 8);
+
+    // Reactor core
+    ctx.fillStyle = boss.phase === 2 ? '#fef08a' : accent;
+    ctx.beginPath();
+    ctx.arc(dx + w * 0.48, cy, 10 + (chargeGlow ? 3 : 0), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Phase 2 glowing heat vents
+    if (boss.phase === 2 && !isFlashing) {
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(dx + 58, dy + 20, 18, 4);
+      ctx.fillRect(dx + 58, dy + h - 24, 18, 4);
+    }
+  } else if (boss.type === 'prism') {
+    // Rotating energy rings
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(boss.orbitAngle);
+    ctx.strokeStyle = primary;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([14, 10]);
+    ctx.beginPath();
+    ctx.arc(0, 0, w * 0.48, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // 4 orbiting diamond crystal satellites
+    const orbitR = 26 + spread * 24;
+    for (let i = 0; i < 4; i += 1) {
+      const a = boss.orbitAngle + (Math.PI / 2) * i;
+      const sx = cx + Math.cos(a) * orbitR;
+      const sy = cy + Math.sin(a) * orbitR;
+      ctx.fillStyle = chargeGlow ? '#ffffff' : secondary;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - 10);
+      ctx.lineTo(sx + 10, sy);
+      ctx.lineTo(sx, sy + 10);
+      ctx.lineTo(sx - 10, sy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Central octagonal core
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i += 1) {
+      const a = (Math.PI / 4) * i + Math.PI / 8;
+      const r = 28;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner prism crystal
+    ctx.fillStyle = chargeGlow ? '#ffffff' : accent;
+    ctx.beginPath();
+    ctx.moveTo(cx - 16, cy);
+    ctx.lineTo(cx, cy - 16);
+    ctx.lineTo(cx + 16, cy);
+    ctx.lineTo(cx, cy + 16);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // dreadnought: massive siege battleship
+    const podOut = spread * 20;
+    const flame = 20 + Math.sin(boss.age * 30) * 8;
+    ctx.fillStyle = '#fb923c';
+    ctx.fillRect(dx + w - 6, cy - 22, flame, 10);
+    ctx.fillRect(dx + w - 6, cy - 5, flame + 8, 10);
+    ctx.fillRect(dx + w - 6, cy + 12, flame, 10);
+
+    // Armored dorsal & ventral cannon pods
+    ctx.fillStyle = secondary;
+    ctx.fillRect(dx + 16, dy - podOut, w - 34, 24);
+    ctx.fillRect(dx + 16, dy + h - 24 + podOut, w - 34, 24);
+
+    // Heavy main hull
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.moveTo(dx + 10, cy - 20);
+    ctx.lineTo(dx + 32, dy + 4);
+    ctx.lineTo(dx + w, dy + 10);
+    ctx.lineTo(dx + w - 8, cy);
+    ctx.lineTo(dx + w, dy + h - 10);
+    ctx.lineTo(dx + 32, dy + h - 4);
+    ctx.lineTo(dx + 10, cy + 20);
+    ctx.lineTo(dx, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Triple cannon barrels
+    ctx.fillStyle = chargeGlow ? '#fef08a' : accent;
+    ctx.fillRect(dx + 4, dy - podOut + 8, 18, 8);
+    ctx.fillRect(dx - 8, cy - 6, 22, 12);
+    ctx.fillRect(dx + 4, dy + h - 16 + podOut, 18, 8);
+
+    // Massive central reactor eye
+    ctx.fillStyle = '#1e1b4b';
+    ctx.beginPath();
+    ctx.arc(dx + w * 0.48, cy, 18, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = boss.phase === 2 ? '#f43f5e' : accent;
+    ctx.beginPath();
+    ctx.arc(dx + w * 0.48, cy, 11 + (chargeGlow ? 4 : 0), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Phase 2 crackling arcs
+    if (boss.phase === 2 && !isFlashing) {
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.8;
+      for (let i = 0; i < 3; i += 1) {
+        const a = boss.age * 7 + i * 2.1;
+        ctx.beginPath();
+        ctx.moveTo(dx + w * 0.48, cy);
+        ctx.lineTo(
+          dx + w * 0.48 + Math.cos(a) * 32,
+          cy + Math.sin(a) * 28
+        );
+        ctx.lineTo(
+          dx + w * 0.48 + Math.cos(a + 0.35) * 48,
+          cy + Math.sin(a + 0.35) * 40
+        );
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Charge halo ring when telegraphing any attack
+  if (chargeGlow) {
+    const p = 1 - boss.chargeTimer / boss.chargeDuration;
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 2.5;
+    ctx.globalAlpha = 0.45 + p * 0.5;
+    ctx.beginPath();
+    ctx.arc(dx + 10, cy, 28 * (1 - p * 0.55), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   ctx.restore();
 }

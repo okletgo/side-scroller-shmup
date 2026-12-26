@@ -1,28 +1,38 @@
 import {
   initAudio,
   isMuted,
+  playAlarm,
+  playBomb,
+  playBossBeam,
+  playBossWarning,
   playEnemyHit,
   playExplosion,
   playGameOver,
+  playGateRestore,
   playPlayerHurt,
   playPowerUp,
   playShoot,
   playStart,
   playVictory,
+  playWarp,
   toggleMute,
-} from './audio.js?v=6';
+} from './audio.js?v=10';
 import {
+  BOMB,
   CANVAS,
   COLORS,
+  CUTSCENE,
   JUICE,
   LOOP,
   PLAYER,
   POWERUPS,
   STATES,
   WEAPONS,
-} from './config.js?v=6';
+} from './config.js?v=10';
 import {
   clampPlayerToBounds,
+  createBombWave,
+  createBoss,
   createEnemy,
   createEnemyBullet,
   createExplosionParticles,
@@ -31,6 +41,8 @@ import {
   createPlayerWeaponBullets,
   createPowerUp,
   createStarfield,
+  drawBombWaves,
+  drawBoss,
   drawBullets,
   drawEnemies,
   drawFloatingTexts,
@@ -38,6 +50,8 @@ import {
   drawPlayer,
   drawPowerUps,
   drawStarfield,
+  updateBombWaves,
+  updateBoss,
   updateBullets,
   updateEnemies,
   updateFloatingTexts,
@@ -45,17 +59,21 @@ import {
   updatePlayer,
   updatePowerUps,
   updateStarfield,
-} from './entities.js?v=6';
-import { createWaveScheduler } from './levels.js?v=6';
+} from './entities.js?v=10';
+import { createWaveScheduler } from './levels.js?v=10';
 import {
+  drawBossHUD,
+  drawBossWarning,
   drawGameOverScreen,
   drawHUD,
+  drawIntroCutscene,
+  drawOutroCutscene,
   drawPauseOverlay,
   drawTitleScreen,
   drawVictoryScreen,
   loadHighScore,
   saveHighScore,
-} from './ui.js?v=6';
+} from './ui.js?v=10';
 
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
@@ -78,15 +96,28 @@ let enemies = [];
 let particles = [];
 let powerUps = [];
 let floatingTexts = [];
+let bombWaves = [];
+let boss = null;
+let bossWarningTimer = 0;
 let killsSinceDrop = 0;
 let score = 0;
 let highScore = loadHighScore();
 let isNewHighScore = false;
 let shakeTimer = 0;
+let shakeDuration = JUICE.PLAYER_HIT_SHAKE_DURATION;
+let shakeIntensity = JUICE.PLAYER_HIT_SHAKE_INTENSITY;
 let elapsedTitleTime = 0;
 let endScreenLockTimer = 0;
+let cutsceneTimer = 0;
+let cutsceneSkipLock = 0;
+let introAlarmPlayed = false;
+let introWarpPlayed = false;
+let outroRestorePlayed = false;
+let outroWarpPlayed = false;
+let outroShipStart = { x: PLAYER.START_X, y: PLAYER.START_Y };
 let activeTouchId = null;
 let touchLastPos = null;
+let mouseShooting = false;
 
 function clearTouchControl() {
   activeTouchId = null;
@@ -110,20 +141,48 @@ function aabbOverlap(a, b) {
   );
 }
 
-function startNewRun() {
+function resetRunEntities() {
   player = createPlayer();
   bullets = [];
   enemies = [];
   particles = [];
   powerUps = [];
   floatingTexts = [];
+  bombWaves = [];
+  boss = null;
+  bossWarningTimer = 0;
   killsSinceDrop = 0;
   score = 0;
   isNewHighScore = false;
   shakeTimer = 0;
+  shakeDuration = JUICE.PLAYER_HIT_SHAKE_DURATION;
+  shakeIntensity = JUICE.PLAYER_HIT_SHAKE_INTENSITY;
   endScreenLockTimer = 0;
   clearTouchControl();
+  mouseShooting = false;
   scheduler.reset();
+}
+
+function startIntro() {
+  resetRunEntities();
+  cutsceneTimer = 0;
+  cutsceneSkipLock = CUTSCENE.SKIP_LOCK;
+  introAlarmPlayed = false;
+  introWarpPlayed = false;
+  gameState = STATES.INTRO;
+  playStart();
+}
+
+function beginGameplayFromIntro() {
+  player.x = PLAYER.START_X;
+  player.y = PLAYER.START_Y;
+  clearTouchControl();
+  mouseShooting = false;
+  gameState = STATES.PLAYING;
+}
+
+function startNewRun() {
+  resetRunEntities();
   gameState = STATES.PLAYING;
   playStart();
 }
@@ -146,6 +205,35 @@ function maybeSpawnPowerUp(enemy) {
 }
 
 function collectPowerUp(powerUp) {
+  if (powerUp.type === 'bomb') {
+    let labelText = '';
+    if (player.bombs < player.maxBombs) {
+      player.bombs += 1;
+      labelText = 'BOMB +1';
+    } else {
+      addScore(BOMB.MAX_BONUS_SCORE);
+      labelText = `BOMB MAX +${BOMB.MAX_BONUS_SCORE}`;
+    }
+    playPowerUp(3);
+    particles.push(
+      ...createExplosionParticles(
+        powerUp.x + powerUp.width / 2,
+        powerUp.y + powerUp.height / 2,
+        BOMB.COLOR,
+        12
+      )
+    );
+    floatingTexts.push(
+      createFloatingText(
+        player.x + player.width / 2,
+        player.y - 10,
+        labelText,
+        BOMB.COLOR
+      )
+    );
+    return;
+  }
+
   const cfg = WEAPONS[powerUp.type];
   let labelText = '';
 
@@ -182,17 +270,148 @@ function collectPowerUp(powerUp) {
   );
 }
 
-function triggerVictory() {
+function startOutro() {
   if (score > highScore) {
     highScore = score;
     isNewHighScore = true;
     saveHighScore(highScore);
   }
   bullets = [];
+  enemies = [];
+  powerUps = [];
+  boss = null;
+  bossWarningTimer = 0;
   clearTouchControl();
+  mouseShooting = false;
+  outroShipStart = { x: player.x, y: player.y };
+  cutsceneTimer = 0;
+  cutsceneSkipLock = CUTSCENE.SKIP_LOCK;
+  outroRestorePlayed = false;
+  outroWarpPlayed = false;
+  gameState = STATES.OUTRO;
+}
+
+function finishOutroToVictory() {
   endScreenLockTimer = 0.6;
   gameState = STATES.VICTORY;
   playVictory();
+}
+
+function damageBoss(amount) {
+  if (!boss || boss.state !== 'active') return;
+  boss.hp -= amount;
+  boss.hitFlashTimer = 0.08;
+
+  if (boss.hp <= 0) {
+    boss.hp = 0;
+    boss.state = 'dying';
+    boss.deathTimer = boss.deathDuration;
+    boss.deathBurstTimer = 0;
+    boss.beamActive = false;
+    boss.beamTimer = 0;
+    boss.chargeTimer = 0;
+    shakeTimer = 0.5;
+    shakeDuration = 0.5;
+    shakeIntensity = 10;
+    playBomb();
+
+    // Clear enemy bullets and escort enemies so death animation is clean & fair
+    for (let i = 0; i < bullets.length; i += 1) {
+      if (!bullets[i].isPlayer) bullets[i].active = false;
+    }
+    for (let i = 0; i < enemies.length; i += 1) {
+      const e = enemies[i];
+      if (!e.active) continue;
+      e.active = false;
+      particles.push(
+        ...createExplosionParticles(
+          e.x + e.width / 2,
+          e.y + e.height / 2,
+          e.color,
+          10
+        )
+      );
+    }
+  }
+}
+
+function triggerBomb() {
+  if (
+    gameState !== STATES.PLAYING ||
+    player.bombs <= 0 ||
+    player.bombAnimTimer > 0
+  ) {
+    return;
+  }
+
+  player.bombs -= 1;
+  player.bombAnimTimer = BOMB.DURATION;
+  player.invulnTimer = Math.max(player.invulnTimer, BOMB.INVULN_DURATION);
+  shakeTimer = BOMB.SHAKE_DURATION;
+  shakeDuration = BOMB.SHAKE_DURATION;
+  shakeIntensity = BOMB.SHAKE_INTENSITY;
+
+  const px = player.x + player.width / 2;
+  const py = player.y + player.height / 2;
+
+  bombWaves.push(createBombWave(px, py));
+  particles.push(...createExplosionParticles(px, py, BOMB.COLOR, 26));
+  floatingTexts.push(
+    createFloatingText(px, player.y - 14, 'NOVA BOMB!', BOMB.COLOR)
+  );
+  playBomb();
+
+  // Destroy all active enemies (allow at most 1 power-up drop from the blast)
+  let droppedByBomb = false;
+  for (let i = 0; i < enemies.length; i += 1) {
+    const e = enemies[i];
+    if (!e.active) continue;
+    e.active = false;
+    addScore(e.score);
+    particles.push(
+      ...createExplosionParticles(
+        e.x + e.width / 2,
+        e.y + e.height / 2,
+        e.color,
+        JUICE.ENEMY_EXPLOSION_PARTICLES
+      )
+    );
+    if (!droppedByBomb) {
+      const beforeLen = powerUps.length;
+      maybeSpawnPowerUp(e);
+      if (powerUps.length > beforeLen) {
+        droppedByBomb = true;
+      }
+    }
+  }
+
+  // Vaporize all active enemy bullets
+  for (let i = 0; i < bullets.length; i += 1) {
+    const b = bullets[i];
+    if (!b.active || b.isPlayer) continue;
+    b.active = false;
+    particles.push(
+      ...createExplosionParticles(
+        b.x + b.width / 2,
+        b.y + b.height / 2,
+        BOMB.ACCENT,
+        4
+      )
+    );
+  }
+
+  // Heavy bomb damage to active Boss
+  if (boss && boss.state === 'active') {
+    floatingTexts.push(
+      createFloatingText(
+        boss.x + boss.width / 2,
+        boss.y - 14,
+        `-${BOMB.BOSS_DAMAGE}`,
+        BOMB.COLOR
+      )
+    );
+    damageBoss(BOMB.BOSS_DAMAGE);
+  }
 }
 
 function damagePlayer() {
@@ -201,6 +420,8 @@ function damagePlayer() {
   player.hp -= 1;
   player.invulnTimer = PLAYER.INVULN_DURATION;
   shakeTimer = JUICE.PLAYER_HIT_SHAKE_DURATION;
+  shakeDuration = JUICE.PLAYER_HIT_SHAKE_DURATION;
+  shakeIntensity = JUICE.PLAYER_HIT_SHAKE_INTENSITY;
   particles.push(
     ...createExplosionParticles(
       player.x + player.width / 2,
@@ -218,6 +439,7 @@ function damagePlayer() {
       saveHighScore(highScore);
     }
     clearTouchControl();
+    mouseShooting = false;
     gameState = STATES.GAME_OVER;
     endScreenLockTimer = 0.6;
     playGameOver();
@@ -297,6 +519,8 @@ window.addEventListener('keydown', (e) => {
 
     if (e.code === 'KeyP') {
       if (gameState === STATES.PLAYING) {
+        clearTouchControl();
+        mouseShooting = false;
         gameState = STATES.PAUSED;
       } else if (gameState === STATES.PAUSED) {
         gameState = STATES.PLAYING;
@@ -305,10 +529,46 @@ window.addEventListener('keydown', (e) => {
     }
 
     if (
+      e.code === 'KeyX' ||
+      e.code === 'KeyB' ||
+      e.code === 'ShiftLeft' ||
+      e.code === 'ShiftRight'
+    ) {
+      if (gameState === STATES.PLAYING) {
+        triggerBomb();
+      }
+      return;
+    }
+
+    if (gameState === STATES.INTRO) {
+      if (
+        (isStartKey(e) || e.code === 'Escape') &&
+        cutsceneSkipLock <= 0
+      ) {
+        beginGameplayFromIntro();
+      }
+      return;
+    }
+
+    if (gameState === STATES.OUTRO) {
+      if (
+        (isStartKey(e) || e.code === 'Escape') &&
+        cutsceneSkipLock <= 0
+      ) {
+        finishOutroToVictory();
+      }
+      return;
+    }
+
+    if (isStartKey(e) && gameState === STATES.TITLE) {
+      startIntro();
+      return;
+    }
+
+    if (
       isStartKey(e) &&
-      (gameState === STATES.TITLE ||
-        ((gameState === STATES.GAME_OVER || gameState === STATES.VICTORY) &&
-          endScreenLockTimer <= 0))
+      (gameState === STATES.GAME_OVER || gameState === STATES.VICTORY) &&
+      endScreenLockTimer <= 0
     ) {
       startNewRun();
       return;
@@ -318,9 +578,24 @@ window.addEventListener('keydown', (e) => {
   setMovementKey(e.code, true);
 });
 
+canvas.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+});
+
 canvas.addEventListener('pointerdown', (e) => {
   initAudio();
   window.focus();
+
+  if (e.pointerType === 'mouse' && e.button === 2) {
+    e.preventDefault();
+    if (gameState === STATES.PLAYING) {
+      triggerBomb();
+    }
+    return;
+  }
+  if (e.pointerType === 'mouse' && e.button !== 0) {
+    return;
+  }
 
   const pt = getCanvasPoint(e);
 
@@ -336,6 +611,7 @@ canvas.addEventListener('pointerdown', (e) => {
     if (pt.x >= 904 && pt.x <= CANVAS.WIDTH) {
       if (gameState === STATES.PLAYING) {
         clearTouchControl();
+        mouseShooting = false;
         gameState = STATES.PAUSED;
       } else {
         gameState = STATES.PLAYING;
@@ -349,10 +625,38 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
+  // Tappable Bomb button (bottom-right) during active play — works with multi-touch
   if (
-    gameState === STATES.TITLE ||
-    ((gameState === STATES.GAME_OVER || gameState === STATES.VICTORY) &&
-      endScreenLockTimer <= 0)
+    gameState === STATES.PLAYING &&
+    pt.x >= CANVAS.WIDTH - 172 &&
+    pt.y >= CANVAS.HEIGHT - 60
+  ) {
+    triggerBomb();
+    return;
+  }
+
+  if (gameState === STATES.INTRO) {
+    if (cutsceneSkipLock <= 0) {
+      beginGameplayFromIntro();
+    }
+    return;
+  }
+
+  if (gameState === STATES.OUTRO) {
+    if (cutsceneSkipLock <= 0) {
+      finishOutroToVictory();
+    }
+    return;
+  }
+
+  if (gameState === STATES.TITLE) {
+    startIntro();
+    return;
+  }
+
+  if (
+    (gameState === STATES.GAME_OVER || gameState === STATES.VICTORY) &&
+    endScreenLockTimer <= 0
   ) {
     startNewRun();
     if (e.pointerType === 'touch' || e.pointerType === 'pen') {
@@ -379,12 +683,36 @@ canvas.addEventListener('pointerdown', (e) => {
     } catch {
       // Ignore if capture is unsupported
     }
+    return;
+  }
+
+  if (
+    gameState === STATES.PLAYING &&
+    e.pointerType === 'mouse' &&
+    e.button === 0
+  ) {
+    mouseShooting = true;
+    player.x = pt.x - player.width / 2;
+    player.y = pt.y - player.height / 2;
+    clampPlayerToBounds(player);
   }
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  if (gameState !== STATES.PLAYING) {
+    return;
+  }
+
+  if (e.pointerType === 'mouse') {
+    const pt = getCanvasPoint(e);
+    player.x = pt.x - player.width / 2;
+    player.y = pt.y - player.height / 2;
+    clampPlayerToBounds(player);
+    mouseShooting = (e.buttons & 1) !== 0;
+    return;
+  }
+
   if (
-    gameState !== STATES.PLAYING ||
     activeTouchId === null ||
     e.pointerId !== activeTouchId ||
     !touchLastPos
@@ -400,13 +728,16 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 function handlePointerEnd(e) {
+  if (e.pointerType === 'mouse' && (e.button === 0 || (e.buttons & 1) === 0)) {
+    mouseShooting = false;
+  }
   if (activeTouchId !== null && e.pointerId === activeTouchId) {
     clearTouchControl();
   }
 }
 
-canvas.addEventListener('pointerup', handlePointerEnd);
-canvas.addEventListener('pointercancel', handlePointerEnd);
+window.addEventListener('pointerup', handlePointerEnd);
+window.addEventListener('pointercancel', handlePointerEnd);
 
 window.addEventListener('keyup', (e) => {
   setMovementKey(e.code, false);
@@ -419,6 +750,7 @@ window.addEventListener('blur', () => {
   input.right = false;
   input.shoot = false;
   clearTouchControl();
+  mouseShooting = false;
 });
 
 function update(dt) {
@@ -429,6 +761,54 @@ function update(dt) {
     return;
   }
 
+  if (gameState === STATES.INTRO) {
+    cutsceneTimer += dt;
+    if (cutsceneSkipLock > 0) {
+      cutsceneSkipLock = Math.max(0, cutsceneSkipLock - dt);
+    }
+    const starSpeedFactor = cutsceneTimer >= 6.8 ? 4.2 : 1.0;
+    updateStarfield(stars, dt * starSpeedFactor);
+
+    if (!introAlarmPlayed && cutsceneTimer >= 1.1) {
+      introAlarmPlayed = true;
+      playAlarm();
+    }
+    if (!introWarpPlayed && cutsceneTimer >= 6.8) {
+      introWarpPlayed = true;
+      playWarp();
+    }
+    if (cutsceneTimer >= CUTSCENE.INTRO_DURATION) {
+      beginGameplayFromIntro();
+    }
+    return;
+  }
+
+  if (gameState === STATES.OUTRO) {
+    cutsceneTimer += dt;
+    if (cutsceneSkipLock > 0) {
+      cutsceneSkipLock = Math.max(0, cutsceneSkipLock - dt);
+    }
+    updateStarfield(stars, dt * 0.65);
+    updateParticles(particles, dt);
+    updateBombWaves(bombWaves, dt);
+    if (shakeTimer > 0) {
+      shakeTimer = Math.max(0, shakeTimer - dt);
+    }
+
+    if (!outroRestorePlayed && cutsceneTimer >= 1.0) {
+      outroRestorePlayed = true;
+      playGateRestore();
+    }
+    if (!outroWarpPlayed && cutsceneTimer >= 5.6) {
+      outroWarpPlayed = true;
+      playWarp();
+    }
+    if (cutsceneTimer >= CUTSCENE.OUTRO_DURATION) {
+      finishOutroToVictory();
+    }
+    return;
+  }
+
   if (gameState === STATES.PAUSED) {
     return;
   }
@@ -436,6 +816,7 @@ function update(dt) {
   if (gameState === STATES.GAME_OVER || gameState === STATES.VICTORY) {
     updateStarfield(stars, dt * 0.45);
     updateParticles(particles, dt);
+    updateBombWaves(bombWaves, dt);
     if (shakeTimer > 0) {
       shakeTimer = Math.max(0, shakeTimer - dt);
     }
@@ -449,34 +830,104 @@ function update(dt) {
   updateStarfield(stars, dt);
   updatePlayer(player, input, dt);
 
-  if ((input.shoot || activeTouchId !== null) && player.fireTimer <= 0) {
+  if (
+    (input.shoot || activeTouchId !== null || mouseShooting) &&
+    player.fireTimer <= 0
+  ) {
     const weaponCfg = WEAPONS[player.weaponType] || WEAPONS.pulse;
     player.fireTimer = weaponCfg.cooldown ?? PLAYER.FIRE_COOLDOWN;
     bullets.push(...createPlayerWeaponBullets(player));
     playShoot();
   }
 
+  if (bossWarningTimer > 0) {
+    bossWarningTimer = Math.max(0, bossWarningTimer - dt);
+  }
+
   const activeEnemiesBeforeSpawn = enemies.reduce(
     (count, e) => count + (e.active ? 1 : 0),
     0
   );
-  const spawns = scheduler.update(dt, activeEnemiesBeforeSpawn);
+  const spawns = scheduler.update(dt, activeEnemiesBeforeSpawn, boss !== null);
   if (scheduler.isCompleted) {
-    triggerVictory();
+    startOutro();
     return;
   }
   for (let i = 0; i < spawns.length; i += 1) {
     const s = spawns[i];
-    enemies.push(createEnemy(s.type, s.x, s.y, s.options));
+    if (s.isBoss) {
+      boss = createBoss(s.type, s.waveNumber, s.loopCount);
+      bossWarningTimer = 1.9;
+      playBossWarning();
+    } else {
+      enemies.push(createEnemy(s.type, s.x, s.y, s.options));
+    }
   }
 
   updateEnemies(enemies, player, dt, (ox, oy, vx, vy) => {
     bullets.push(createEnemyBullet(ox, oy, vx, vy));
   });
 
+  if (boss) {
+    updateBoss(boss, player, dt, {
+      onShoot: (ox, oy, vx, vy) => {
+        bullets.push(createEnemyBullet(ox, oy, vx, vy));
+      },
+      onBeamFire: () => {
+        playBossBeam();
+        shakeTimer = 0.22;
+        shakeDuration = 0.22;
+        shakeIntensity = 5;
+      },
+      onSpawnEscort: (ex, ey) => {
+        enemies.push(createEnemy('scout', ex, ey));
+      },
+      onPhaseTwo: () => {
+        if (boss) {
+          floatingTexts.push(
+            createFloatingText(
+              boss.x + boss.width / 2,
+              boss.y - 14,
+              'PHASE 2!',
+              '#facc15'
+            )
+          );
+        }
+        playAlarm();
+      },
+      onDeathExplosion: (ex, ey, color, isFinal) => {
+        playExplosion();
+        if (isFinal && boss) {
+          const bossScore = boss.score;
+          addScore(bossScore);
+          particles.push(...createExplosionParticles(ex, ey, color, 42));
+          particles.push(...createExplosionParticles(ex, ey, '#ffffff', 18));
+          bombWaves.push(createBombWave(ex, ey));
+          floatingTexts.push(
+            createFloatingText(ex, ey - 20, `BOSS +${bossScore}`, BOMB.COLOR)
+          );
+          if (scheduler.waveNumber < scheduler.maxWaves) {
+            const pType =
+              POWERUPS.TYPES[Math.floor(Math.random() * POWERUPS.TYPES.length)];
+            powerUps.push(createPowerUp(pType, ex, ey));
+          }
+          boss = null;
+        } else {
+          particles.push(...createExplosionParticles(ex, ey, color, 16));
+        }
+      },
+      getEscortCount: () =>
+        enemies.reduce((count, e) => count + (e.active ? 1 : 0), 0),
+    });
+    if (boss && boss.finished) {
+      boss = null;
+    }
+  }
+
   updateBullets(bullets, dt);
   updatePowerUps(powerUps, dt);
   updateParticles(particles, dt);
+  updateBombWaves(bombWaves, dt);
   updateFloatingTexts(floatingTexts, dt);
 
   if (shakeTimer > 0) {
@@ -529,6 +980,38 @@ function update(dt) {
         if (!b.piercing) break;
       }
     }
+
+    if (b.active && boss && boss.state === 'active') {
+      if (aabbOverlap(b, boss)) {
+        if (b.piercing) {
+          if (!b.hitEnemies.has(boss)) {
+            b.hitEnemies.add(boss);
+            particles.push(
+              ...createExplosionParticles(
+                b.x + b.width,
+                b.y + b.height / 2,
+                COLORS.HIT_FLASH,
+                JUICE.HIT_SPARK_PARTICLES
+              )
+            );
+            playEnemyHit();
+            damageBoss(b.damage);
+          }
+        } else if (b.active) {
+          b.active = false;
+          particles.push(
+            ...createExplosionParticles(
+              b.x + b.width,
+              b.y + b.height / 2,
+              COLORS.HIT_FLASH,
+              JUICE.HIT_SPARK_PARTICLES
+            )
+          );
+          playEnemyHit();
+          damageBoss(b.damage);
+        }
+      }
+    }
   }
 
   // Collisions: Power-ups vs Player
@@ -573,6 +1056,33 @@ function update(dt) {
       }
     }
   }
+
+  // Collisions: Boss active beam & hull vs Player
+  if (
+    player.invulnTimer <= 0 &&
+    gameState === STATES.PLAYING &&
+    boss &&
+    boss.state === 'active'
+  ) {
+    if (boss.beamActive && boss.beamTimer > 0) {
+      const beamRect = {
+        x: 0,
+        y: boss.beamY - boss.beamHeight / 2,
+        width: boss.x + 12,
+        height: boss.beamHeight,
+      };
+      if (aabbOverlap(beamRect, player)) {
+        damagePlayer();
+      }
+    }
+    if (
+      player.invulnTimer <= 0 &&
+      gameState === STATES.PLAYING &&
+      aabbOverlap(boss, player)
+    ) {
+      damagePlayer();
+    }
+  }
 }
 
 function drawBackgroundGrid(ctxRef) {
@@ -597,9 +1107,7 @@ function render() {
   ctx.fillRect(0, 0, CANVAS.WIDTH, CANVAS.HEIGHT);
 
   if (shakeTimer > 0) {
-    const mag =
-      JUICE.PLAYER_HIT_SHAKE_INTENSITY *
-      (shakeTimer / JUICE.PLAYER_HIT_SHAKE_DURATION);
+    const mag = shakeIntensity * (shakeTimer / shakeDuration);
     const sx = (Math.random() * 2 - 1) * mag;
     const sy = (Math.random() * 2 - 1) * mag;
     ctx.translate(sx, sy);
@@ -608,11 +1116,35 @@ function render() {
   drawBackgroundGrid(ctx);
   drawStarfield(ctx, stars);
 
-  if (gameState !== STATES.TITLE) {
+  if (gameState === STATES.INTRO) {
+    drawIntroCutscene(ctx, {
+      time: cutsceneTimer,
+      duration: CUTSCENE.INTRO_DURATION,
+    });
+  } else if (gameState === STATES.OUTRO) {
+    drawParticles(ctx, particles);
+    drawBombWaves(ctx, bombWaves);
+    drawOutroCutscene(ctx, {
+      time: cutsceneTimer,
+      duration: CUTSCENE.OUTRO_DURATION,
+      startX: outroShipStart.x,
+      startY: outroShipStart.y,
+    });
+  } else if (gameState === STATES.VICTORY) {
+    drawVictoryScreen(ctx, {
+      score,
+      highScore,
+      isNewHighScore,
+      maxWaves: scheduler.maxWaves,
+      time: elapsedTitleTime,
+    });
+  } else if (gameState !== STATES.TITLE) {
     drawParticles(ctx, particles);
     drawPowerUps(ctx, powerUps);
     drawBullets(ctx, bullets);
     drawEnemies(ctx, enemies);
+    drawBoss(ctx, boss);
+    drawBombWaves(ctx, bombWaves);
     if (gameState !== STATES.GAME_OVER) {
       drawPlayer(ctx, player);
     }
@@ -628,7 +1160,11 @@ function render() {
       waveBannerTimer: scheduler.bannerTimer,
       weaponType: player.weaponType,
       weaponLevel: player.weaponLevel,
+      bombs: player.bombs,
+      maxBombs: player.maxBombs,
     });
+    drawBossHUD(ctx, boss);
+    drawBossWarning(ctx, { timer: bossWarningTimer, boss });
   }
 
   if (gameState === STATES.TITLE) {
@@ -641,14 +1177,6 @@ function render() {
       highScore,
       isNewHighScore,
       wave: scheduler.waveNumber,
-    });
-  } else if (gameState === STATES.VICTORY) {
-    drawVictoryScreen(ctx, {
-      score,
-      highScore,
-      isNewHighScore,
-      maxWaves: scheduler.maxWaves,
-      time: elapsedTitleTime,
     });
   }
 
